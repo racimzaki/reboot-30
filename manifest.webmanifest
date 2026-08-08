@@ -1,0 +1,19 @@
+{
+  "name": "REBOOT 30",
+  "short_name": "REBOOT",
+  "description": "Ton protocole personnel de 30 jours.",
+  "start_url": "/?page=today",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d0f17",
+  "theme_color": "#0d0f17",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/reboot-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
