@@ -63,10 +63,10 @@ const workouts: Workout[] = [
 
 type BodyProps = {
   onBack: () => void;
-  onNavigate?: (page: 'Today' | 'Money' | 'Body' | 'Journal') => void;
+  onWorkoutComplete?: () => void;
 };
 
-export default function Body({ onBack }: BodyProps) {
+export default function Body({ onBack, onWorkoutComplete }: BodyProps) {
   const [workoutIndex, setWorkoutIndex] = useState(() => {
     const saved = localStorage.getItem('reboot-body-workout-index');
     return saved ? Number(saved) : 0;
@@ -105,6 +105,9 @@ export default function Body({ onBack }: BodyProps) {
   };
 
   const nextWorkout = () => {
+    if (completed.length === workout.exercises.length) {
+      onWorkoutComplete?.();
+    }
     const next = (workoutIndex + 1) % workouts.length;
     setWorkoutIndex(next);
     setCompleted([]);

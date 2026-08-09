@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 type JournalProps = {
   onBack: () => void;
+  onReviewSaved?: () => void;
 };
 
 type JournalEntry = {
@@ -13,7 +14,7 @@ type JournalEntry = {
   score: number;
 };
 
-export default function Journal({ onBack }: JournalProps) {
+export default function Journal({ onBack, onReviewSaved }: JournalProps) {
   const today = new Date().toISOString().slice(0, 10);
 
   const [win, setWin] = useState('');
@@ -46,6 +47,7 @@ export default function Journal({ onBack }: JournalProps) {
       JSON.stringify([...withoutToday, entry])
     );
 
+    onReviewSaved?.();
     setSavedMessage('Bilan enregistré ✓');
 
     setTimeout(() => {

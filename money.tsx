@@ -1,32 +1,29 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Check, ChevronRight, DollarSign, ExternalLink, Plus, Sparkles, X } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
-import {
-  getGetRebootMoneyQueryKey,
-  useCreateRebootApplication,
-  useGetRebootMoney,
-  useUpdateRebootApplication,
-} from '@workspace/api-client-react';
-import type { RebootApplication, RebootApplicationInput } from '@workspace/api-client-react';
 
 type Page = 'Today' | 'Money' | 'Body' | 'Journal';
+
+type Status = 'À envoyer' | 'Envoyée' | 'Relance à faire' | 'Réponse reçue' | 'Entretien' | 'Refus' | 'Offre';
+
+type Application = {
+  id: string;
+  company: string;
+  role: string;
+  jobType: string;
+  appliedDate: string;
+  offerUrl: string;
+  status: Status;
+  notes: string;
+  createdAt: string;
+};
 
 type MoneyProps = {
   onBack: () => void;
   onNavigate: (page: Page) => void;
+  onMissionComplete?: () => void;
 };
 
-const STATUSES = [
-  'À envoyer',
-  'Envoyée',
-  'Relance à faire',
-  'Réponse reçue',
-  'Entretien',
-  'Refus',
-  'Offre',
-] as const;
-
-type FormState = Omit<RebootApplicationInput, 'simulateDay'>;
+const STATUSES: Status[] = ['À envoyer', 'Envoyée', 'Relance à faire', 'Réponse reçue', 'Entretien', 'Refus', 'Offre'];
 
 const todayInParis = () => {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -35,19 +32,27 @@ const todayInParis = () => {
     month: '2-digit',
     day: '2-digit',
   }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
+  const v = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${v.year}-${v.month}-${v.day}`;
 };
 
-const emptyForm = (): FormState => ({
+const emptyForm = () => ({
   company: '',
   role: '',
   jobType: 'Job étudiant',
   appliedDate: todayInParis(),
   offerUrl: '',
-  status: 'À envoyer',
+  status: 'À envoyer' as Status,
   notes: '',
 });
+
+function loadApplications(): Application[] {
+  try {
+    return JSON.parse(localStorage.getItem('reboot-job-applications') || '[]');
+  } catch {
+    return [];
+  }
+}
 
 function statusTone(status: string) {
   if (status === 'Offre' || status === 'Entretien') return 'positive';
@@ -56,35 +61,35 @@ function statusTone(status: string) {
   return 'active';
 }
 
-export default function Money({ onBack, onNavigate }: MoneyProps) {
-  const queryClient = useQueryClient();
-  const { data, isLoading, isError } = useGetRebootMoney();
-  const createApplication = useCreateRebootApplication();
-  const updateApplication = useUpdateRebootApplication();
-  const [editing, setEditing] = useState<RebootApplication | null>(null);
+export default function Money({ onBack, onNavigate, onMissionComplete }: MoneyProps) {
+  const [applications, setApplications] = useState<Application[]>(loadApplications);
+  const [editing, setEditing] = useState<Application | null>(null);
   const [formOpen, setFormOpen] = useState(false);
-  const [form, setForm] = useState<FormState>(emptyForm);
+  const [form, setForm] = useState(emptyForm);
   const [notice, setNotice] = useState('');
 
-  const applications = data?.applications ?? [];
-  const stats = useMemo(
-    () => [
-      { label: 'Candidatures envoyées', value: data?.applicationsSent ?? 0 },
-      { label: 'Réponses reçues', value: data?.responsesReceived ?? 0 },
-      { label: 'Entretiens obtenus', value: data?.interviewsObtained ?? 0 },
-      { label: 'Offres obtenues', value: data?.offersObtained ?? 0 },
-    ],
-    [data],
-  );
+  const today = todayInParis();
+  const todaySent = applications.filter(
+    (a) => a.appliedDate === today && a.status !== 'À envoyer'
+  ).length;
+
+  const stats = useMemo(() => ({
+    sent: applications.filter((a) => a.status !== 'À envoyer').length,
+    responses: applications.filter((a) => ['Réponse reçue', 'Entretien', 'Offre'].includes(a.status)).length,
+    interviews: applications.filter((a) => ['Entretien', 'Offre'].includes(a.status)).length,
+    offers: applications.filter((a) => a.status === 'Offre').length,
+  }), [applications]);
+
+  const saveAll = (next: Application[]) => {
+    setApplications(next);
+    localStorage.setItem('reboot-job-applications', JSON.stringify(next));
+    const sent = next.filter((a) => a.appliedDate === today && a.status !== 'À envoyer').length;
+    if (sent >= 5) onMissionComplete?.();
+  };
 
   const showNotice = (message: string) => {
     setNotice(message);
-    window.setTimeout(() => setNotice(''), 2600);
-  };
-
-  const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: getGetRebootMoneyQueryKey() });
-    await queryClient.invalidateQueries({ queryKey: ['/api/reboot/today'] });
+    window.setTimeout(() => setNotice(''), 2200);
   };
 
   const openCreate = () => {
@@ -93,7 +98,7 @@ export default function Money({ onBack, onNavigate }: MoneyProps) {
     setFormOpen(true);
   };
 
-  const openEdit = (application: RebootApplication) => {
+  const openEdit = (application: Application) => {
     setEditing(application);
     setForm({
       company: application.company,
@@ -107,33 +112,32 @@ export default function Money({ onBack, onNavigate }: MoneyProps) {
     setFormOpen(true);
   };
 
-  const updateForm = (field: keyof FormState, value: string) => {
-    setForm((current) => ({ ...current, [field]: value }));
-  };
-
-  const saveApplication = async (event: React.FormEvent<HTMLFormElement>) => {
+  const saveApplication = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!form.company.trim() || !form.role.trim() || !form.jobType.trim() || !form.appliedDate) {
-      showNotice('Entreprise, poste, type et date sont requis');
+    if (!form.company.trim() || !form.role.trim()) {
+      showNotice('Entreprise et poste sont requis');
       return;
     }
-    try {
-      if (editing) {
-        await updateApplication.mutateAsync({ id: editing.id, data: form });
-        showNotice('Candidature mise à jour');
-      } else {
-        await createApplication.mutateAsync({ data: form });
-        showNotice('Candidature enregistrée');
-      }
-      await refresh();
-      setFormOpen(false);
-      setEditing(null);
-    } catch {
-      showNotice('Impossible de sauvegarder la candidature');
+
+    if (editing) {
+      saveAll(applications.map((a) => a.id === editing.id ? { ...a, ...form } : a));
+      showNotice('Candidature mise à jour');
+    } else {
+      saveAll([
+        ...applications,
+        {
+          id: crypto.randomUUID(),
+          ...form,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      showNotice('Candidature enregistrée');
     }
+
+    setFormOpen(false);
+    setEditing(null);
   };
 
-  const loading = createApplication.isPending || updateApplication.isPending;
   const navItems: Array<{ label: Page; icon: typeof DollarSign }> = [
     { label: 'Today', icon: ArrowLeft },
     { label: 'Money', icon: DollarSign },
@@ -160,11 +164,16 @@ export default function Money({ onBack, onNavigate }: MoneyProps) {
           <p className="reboot-subtitle">Objectif principal : trouver un job étudiant avant ta rentrée.</p>
         </section>
 
-        <section className="reboot-money-stats" aria-label="Money statistics">
-          {stats.map((stat) => (
-            <article className="reboot-money-stat" key={stat.label}>
-              <div className="reboot-money-stat-value">{stat.value}</div>
-              <div className="reboot-card-label">{stat.label}</div>
+        <section className="reboot-money-stats">
+          {[
+            ['Candidatures envoyées', stats.sent],
+            ['Réponses reçues', stats.responses],
+            ['Entretiens obtenus', stats.interviews],
+            ['Offres obtenues', stats.offers],
+          ].map(([label, value]) => (
+            <article className="reboot-money-stat" key={String(label)}>
+              <div className="reboot-money-stat-value">{value}</div>
+              <div className="reboot-card-label">{label}</div>
             </article>
           ))}
         </section>
@@ -174,25 +183,28 @@ export default function Money({ onBack, onNavigate }: MoneyProps) {
         </button>
 
         {formOpen && (
-          <section className="reboot-card reboot-money-form-card" aria-label="Application form">
+          <section className="reboot-card reboot-money-form-card">
             <div className="reboot-form-heading">
               <div>
                 <div className="reboot-card-label">{editing ? 'Modifier la candidature' : 'Nouvelle candidature'}</div>
                 <p className="reboot-form-title">{editing ? editing.company : 'Make the next move.'}</p>
               </div>
-              <button type="button" className="reboot-icon-button" onClick={() => setFormOpen(false)} aria-label="Fermer">
+              <button type="button" className="reboot-icon-button" onClick={() => setFormOpen(false)}>
                 <X size={17} />
               </button>
             </div>
+
             <form className="reboot-money-form" onSubmit={saveApplication}>
-              <label>Entreprise<input value={form.company} onChange={(event) => updateForm('company', event.target.value)} placeholder="Ex. Decathlon" /></label>
-              <label>Poste<input value={form.role} onChange={(event) => updateForm('role', event.target.value)} placeholder="Ex. Vendeur étudiant" /></label>
-              <label>Type de job<input value={form.jobType} onChange={(event) => updateForm('jobType', event.target.value)} placeholder="Ex. Temps partiel" /></label>
-              <label>Date de candidature<input type="date" value={form.appliedDate} onChange={(event) => updateForm('appliedDate', event.target.value)} /></label>
-              <label>Lien de l'offre<input type="url" value={form.offerUrl} onChange={(event) => updateForm('offerUrl', event.target.value)} placeholder="https://..." /></label>
-              <label>Statut<select value={form.status} onChange={(event) => updateForm('status', event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select></label>
-              <label className="reboot-money-full-field">Notes<textarea value={form.notes} onChange={(event) => updateForm('notes', event.target.value)} placeholder="Prochaine action, contact, horaires..." rows={3} /></label>
-              <button className="reboot-primary-action reboot-money-submit" type="submit" disabled={loading}>{loading ? 'ENREGISTREMENT...' : editing ? 'ENREGISTRER LES MODIFICATIONS' : 'ENREGISTRER LA CANDIDATURE'}</button>
+              <label>Entreprise<input value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} /></label>
+              <label>Poste<input value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} /></label>
+              <label>Type de job<input value={form.jobType} onChange={(e) => setForm({ ...form, jobType: e.target.value })} /></label>
+              <label>Date<input type="date" value={form.appliedDate} onChange={(e) => setForm({ ...form, appliedDate: e.target.value })} /></label>
+              <label>Lien de l'offre<input type="url" value={form.offerUrl} onChange={(e) => setForm({ ...form, offerUrl: e.target.value })} /></label>
+              <label>Statut<select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as Status })}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></label>
+              <label className="reboot-money-full-field">Notes<textarea rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
+              <button className="reboot-primary-action reboot-money-submit" type="submit">
+                {editing ? 'ENREGISTRER LES MODIFICATIONS' : 'ENREGISTRER LA CANDIDATURE'}
+              </button>
             </form>
           </section>
         )}
@@ -201,21 +213,22 @@ export default function Money({ onBack, onNavigate }: MoneyProps) {
           <div className="reboot-card-label">Today's money mission</div>
           <p className="reboot-mission">Envoyer 5 candidatures aujourd'hui.</p>
           <div className="reboot-money-progress-row">
-            <span>{Math.min(data?.todaySent ?? 0, data?.todayGoal ?? 5)} / {data?.todayGoal ?? 5} candidatures aujourd'hui</span>
-            {data?.moneyMissionCompleted && <strong><Check size={13} /> COMPLETED</strong>}
+            <span>{Math.min(todaySent, 5)} / 5 candidatures aujourd'hui</span>
+            {todaySent >= 5 && <strong><Check size={13} /> COMPLETED</strong>}
           </div>
-          <div className="reboot-progress"><span style={{ width: `${Math.min(((data?.todaySent ?? 0) / (data?.todayGoal ?? 5)) * 100, 100)}%` }} /></div>
+          <div className="reboot-progress">
+            <span style={{ width: `${Math.min((todaySent / 5) * 100, 100)}%` }} />
+          </div>
         </section>
 
-        <section aria-labelledby="applications-title">
+        <section>
           <div className="reboot-section-head">
-            <h2 id="applications-title" className="reboot-section-title">MES CANDIDATURES</h2>
-            <span className="reboot-section-meta">{isLoading ? 'chargement' : `${applications.length} enregistrées`}</span>
+            <h2 className="reboot-section-title">MES CANDIDATURES</h2>
+            <span className="reboot-section-meta">{applications.length} enregistrées</span>
           </div>
-          {isError ? (
-            <div className="reboot-card reboot-money-empty">Impossible de charger tes candidatures.</div>
-          ) : applications.length === 0 ? (
-            <div className="reboot-card reboot-money-empty">Aucune candidature pour l'instant.<br /><span>Le prochain mouvement commence ici.</span></div>
+
+          {applications.length === 0 ? (
+            <div className="reboot-card reboot-money-empty">Aucune candidature pour l'instant.</div>
           ) : (
             <div className="reboot-money-list">
               {applications.map((application) => (
@@ -223,9 +236,14 @@ export default function Money({ onBack, onNavigate }: MoneyProps) {
                   <span className="reboot-money-application-main">
                     <strong>{application.company}</strong>
                     <span>{application.role} · {application.jobType}</span>
-                    <small>{application.appliedDate}{application.offerUrl && <><span className="reboot-money-dot">·</span><ExternalLink size={11} /> lien</>}</small>
+                    <small>
+                      {application.appliedDate}
+                      {application.offerUrl && <> · <ExternalLink size={11} /> lien</>}
+                    </small>
                   </span>
-                  <span className={`reboot-money-status reboot-money-status--${statusTone(application.status)}`}>{application.status}<ChevronRight size={15} /></span>
+                  <span className={`reboot-money-status reboot-money-status--${statusTone(application.status)}`}>
+                    {application.status}<ChevronRight size={15} />
+                  </span>
                 </button>
               ))}
             </div>
@@ -239,13 +257,20 @@ export default function Money({ onBack, onNavigate }: MoneyProps) {
             const NavIcon = item.icon;
             const selected = item.label === 'Money';
             return (
-              <button type="button" key={item.label} className="reboot-nav-item" aria-current={selected ? 'page' : undefined} onClick={() => onNavigate(item.label)}>
+              <button
+                type="button"
+                key={item.label}
+                className="reboot-nav-item"
+                aria-current={selected ? 'page' : undefined}
+                onClick={() => onNavigate(item.label)}
+              >
                 <NavIcon size={16} strokeWidth={selected ? 2.3 : 1.7} />{item.label}
               </button>
             );
           })}
         </div>
       </nav>
+
       {notice && <div className="reboot-toast" role="status"><Sparkles size={13} />{notice}</div>}
     </main>
   );
